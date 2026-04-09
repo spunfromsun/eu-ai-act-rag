@@ -1,0 +1,328 @@
+{
+  "name": "EUAI_Phase1_TradeUnions-RAG Workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [16, -272],
+      "id": "f732d487-be7b-4cd0-84f8-2804def6e55d",
+      "name": "When clicking 'Execute workflow'"
+    },
+    {
+      "parameters": {
+        "resource": "folder",
+        "operation": "list",
+        "path": "/path/to/your/documents"
+      },
+      "type": "n8n-nodes-base.nextCloud",
+      "typeVersion": 1,
+      "position": [224, -272],
+      "id": "ff9fef4a-66a5-4bbc-a7d4-a0a6290acd74",
+      "name": "List a folder",
+      "credentials": {
+        "nextCloudApi": {
+          "id": "{{NEXTCLOUD_CREDENTIAL_ID}}",
+          "name": "NextCloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "24e5fe56-6c34-48b2-a43a-eda866f77658",
+              "leftValue": "={{ $json.path }}",
+              "rightValue": "",
+              "operator": {"type": "string", "operation": "exists", "singleValue": true}
+            },
+            {
+              "id": "a0747908-18ab-450f-998a-b037eceb0539",
+              "leftValue": ".pdf",
+              "rightValue": "",
+              "operator": {"type": "string", "operation": "endsWith"}
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [432, -272],
+      "id": "92484f79-8a7a-4985-8e80-54c3cee52db5",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "path": "={{ decodeURI($json.path).startsWith('/') ? decodeURI($json.path) : '/' + decodeURI($json.path) }}",
+        "binaryPropertyName": "=data"
+      },
+      "type": "n8n-nodes-base.nextCloud",
+      "typeVersion": 1,
+      "position": [608, -272],
+      "id": "dd88f820-cee8-454d-9b90-8565a3f7d8c2",
+      "name": "Download a file",
+      "credentials": {
+        "nextCloudApi": {
+          "id": "{{NEXTCLOUD_CREDENTIAL_ID}}",
+          "name": "NextCloud account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "=data",
+        "options": {"keepSource": "json"}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.1,
+      "position": [32, -16],
+      "id": "74237446-ee6a-4298-b796-6f2520f37554",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "jsCode": "const allPages = [];\n\n// Loop through every PDF\nfor (const item of $input.all()) {\n  const text = item.json.text || \"\";\n  const fullPath = item.json.path || \"\";\n  \n  // Clean filename\n  const decodedPath = decodeURIComponent(fullPath);\n  const filename = decodedPath.split('/').pop() || \"Unknown Source\";\n  \n  const numPages = item.json.numpages || 1; \n\n  // Mathematical split (Keep existing logic but add safety)\n  const textPerPage = Math.ceil(text.length / numPages); \n  \n  // ADDED: Overlap to prevent cutting sentences in half (approx 200 chars)\n  const overlap = 200; \n\n  for (let i = 0; i < numPages; i++) {\n    const start = i * textPerPage;\n    // We extend the end slightly to capture cut-off sentences\n    const end = Math.min((i + 1) * textPerPage + overlap, text.length);\n    \n    // Grab text and remove weird extra spaces\n    let pageText = text.slice(start, end).replace(/\\s+/g, ' ').trim(); \n\n    if (pageText.length > 0) {\n      \n      // CRITICAL UPDATE: The \"Source Stamp\"\n      // We prepend the metadata so the LLM reads it first.\n      const stampedText = `\n--------------------------------------------------\nDOCUMENT: ${filename}\nAPPROXIMATE PAGE: ${i + 1}\n--------------------------------------------------\n${pageText}`;\n\n      allPages.push({\n        json: {\n          text: stampedText, // The LLM will see this enriched text\n          metadata: {\n            page_number: i + 1,\n            source: filename,\n            type: \"page_chunk\"\n          }\n        }\n      });\n    }\n  }\n}\n\nreturn allPages;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [224, -16],
+      "id": "e6ec26d2-02ab-4dfc-a39a-58594f4559ee",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "your-index-name",
+          "mode": "list",
+          "cachedResultName": "your-index-name"
+        },
+        "options": {"clearNamespace": false}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [16, 288],
+      "id": "3987aa4a-76e7-43a6-a743-91ce6ef2fc9b",
+      "name": "Pinecone Vector Store",
+      "credentials": {
+        "pineconeApi": {
+          "id": "{{PINECONE_CREDENTIAL_ID}}",
+          "name": "PineconeApi account"
+        }
+      }
+    },
+    {
+      "parameters": {"maxItems": 10},
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [784, -272],
+      "id": "26c0ff3d-eed3-41de-8144-e9e9de7a96d9",
+      "name": "Limit"
+    },
+    {
+      "parameters": {
+        "options": {"batchSize": 200}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [432, 704],
+      "id": "9901491f-8b40-4e52-b038-56f5f689d3b4",
+      "name": "Embeddings OpenAI",
+      "credentials": {
+        "openAiApi": {
+          "id": "{{OPENAI_CREDENTIAL_ID}}",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "public": true,
+        "initialMessages": "Hi Gwen, \nHow can I help? ",
+        "options": {
+          "inputPlaceholder": "Type your question here:",
+          "subtitle": "Ask me anything about your research documents",
+          "title": "EU AI Act White Paper Consultations Research Assistant"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [544, 240],
+      "id": "2fe9374b-0b53-4dd8-9120-5b64fdb011cb",
+      "name": "When chat message received"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "Role: You are an expert qualitative research assistant. You have access to a database of 10 research documents.\n\nGoal: Answer the researcher's query using only the retrieved context.\n\nStrict Rules for Response:\n\n    Verbatim Quotes: When the user asks for quotes, you must extract them exactly as they appear in the text. Do not paraphrase quotes.\n\n    Citations: Every single claim or quote MUST be immediately followed by a citation in this format: (Source: [Filename], Page: [Number]).\n\n    Thematic Analysis: If asked for themes, group evidence from multiple documents.\n\n    Honesty: If the retrieved context does not contain the answer, say \"I cannot find information about that in the provided documents\" rather than hallucinating.\n\nTone: Academic, precise, and objective.\n    Formatting: Use bolding and bullet points to make your research summaries easy to read."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [768, 240],
+      "id": "0f0fe0fe-fdb2-46a1-8dc7-05e3d52e269f",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "anthropic/claude-3.7-sonnet:thinking",
+          "mode": "list",
+          "cachedResultName": "anthropic/claude-3.7-sonnet:thinking"
+        },
+        "builtInTools": {},
+        "options": {
+          "maxTokens": 1000,
+          "temperature": 0.1,
+          "topP": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [624, 448],
+      "id": "fec56dc5-4056-4f8d-84ad-db98a1b74199",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "{{OPENAI_CREDENTIAL_ID}}",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {"contextWindowLength": 10},
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [784, 448],
+      "id": "5e775520-a3e4-4063-89f5-824a870b6506",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Use this tool to search through the research PDFs regarding the EU AI act white paper consultation responses. It contains page-level text from consultation responses. Use the 'source' and 'page_number' in the metadata for citations.",
+        "pineconeIndex": {
+          "__rl": true,
+          "value": "=your-index-name",
+          "mode": "id"
+        },
+        "topK": 12,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [896, 448],
+      "id": "e84909fc-8e57-4196-b687-7888efcdfecd",
+      "name": "ResearchSearch",
+      "credentials": {
+        "pineconeApi": {
+          "id": "{{PINECONE_CREDENTIAL_ID}}",
+          "name": "PineconeApi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {"name": "source", "value": "={{ $('Code in JavaScript').item.json.metadata.source }}"},
+              {"name": "page_number", "value": "={{ $('Code in JavaScript').item.json.metadata.page_number }}"}
+            ]
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [-80, 496],
+      "id": "11836158-8d1e-42da-83e9-7a590b248bab",
+      "name": "Default Data Loader"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "openai/gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "OPENAI/GPT-4O-MINI"
+        },
+        "responses": {
+          "values": [
+            {"role": "system", "content": "You are a keyword extractor. Output ONLY a comma-separated list of the top 10 themes and entities in the text."},
+            {"content": "={{ $json.text }}"}
+          ]
+        },
+        "builtInTools": {},
+        "options": {"store": false}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2.1,
+      "position": [448, -16],
+      "id": "1a3ac288-81a3-473d-b9c1-f2e1d5a78c0a",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "{{OPENAI_CREDENTIAL_ID}}",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "15f66c17-2976-4358-a9e3-72d90c7586c9",
+              "name": "text",
+              "value": "={{ $('Code in JavaScript').item.json.text }}\n\n--------------------------------------------------\n[AI EXTRACTED KEYWORDS]\n{{ $json.output[0].content[0].text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [784, 0],
+      "id": "c2a4f2da-dd2b-4106-8c2e-37028c11f862",
+      "name": "Edit Fields"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When clicking 'Execute workflow'": {"main": [[{"node": "List a folder", "type": "main", "index": 0}]]},
+    "List a folder": {"main": [[{"node": "Filter", "type": "main", "index": 0}]]},
+    "Filter": {"main": [[{"node": "Download a file", "type": "main", "index": 0}]]},
+    "Download a file": {"main": [[{"node": "Limit", "type": "main", "index": 0}]]},
+    "Extract from File": {"main": [[{"node": "Code in JavaScript", "type": "main", "index": 0}]]},
+    "Code in JavaScript": {"main": [[{"node": "Message a model", "type": "main", "index": 0}]]},
+    "Limit": {"main": [[{"node": "Extract from File", "type": "main", "index": 0}]]},
+    "Embeddings OpenAI": {"ai_embedding": [[{"node": "Pinecone Vector Store", "type": "ai_embedding", "index": 0}, {"node": "ResearchSearch", "type": "ai_embedding", "index": 0}]]},
+    "When chat message received": {"main": [[{"node": "AI Agent", "type": "main", "index": 0}]]},
+    "OpenAI Chat Model": {"ai_languageModel": [[{"node": "AI Agent", "type": "ai_languageModel", "index": 0}]]},
+    "Simple Memory": {"ai_memory": [[{"node": "AI Agent", "type": "ai_memory", "index": 0}]]},
+    "ResearchSearch": {"ai_tool": [[{"node": "AI Agent", "type": "ai_tool", "index": 0}]]},
+    "Default Data Loader": {"ai_document": [[{"node": "Pinecone Vector Store", "type": "ai_document", "index": 0}]]},
+    "Message a model": {"main": [[{"node": "Edit Fields", "type": "main", "index": 0}]]},
+    "Edit Fields": {"main": [[{"node": "Pinecone Vector Store", "type": "main", "index": 0}]]}
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "tags": [{"name": "RAG"}]
+}
